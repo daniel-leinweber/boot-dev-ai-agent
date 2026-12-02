@@ -1,11 +1,14 @@
 import argparse
 import os
+import sys
 
 from call_function import available_functions, call_function
 from dotenv import load_dotenv
 from openai import OpenAI
 
 from prompts import system_prompt
+
+MAX_ITERATIONS = 20
 
 
 def main() -> None:
@@ -34,32 +37,38 @@ def main() -> None:
 
 
 def generate_content(client: OpenAI, messages: list, verbose: bool) -> None:
-    response = client.chat.completions.create(
-        model="openrouter/free",
-        messages=messages,
-        tools=available_functions,
-    )
-    if not response.usage:
-        raise RuntimeError("API response appears to be malformed")
+    for _ in range(MAX_ITERATIONS):
+        response = client.chat.completions.create(
+            model="openrouter/free",
+            messages=messages,
+            tools=available_functions,
+        )
+        if not response.usage:
+            raise RuntimeError("API response appears to be malformed")
 
-    if verbose:
-        print("Prompt tokens:", response.usage.prompt_tokens)
-        print("Response tokens:", response.usage.completion_tokens)
-
-    message = response.choices[0].message
-    if not message.tool_calls:
-        print("Response:")
-        print(message.content)
-        return
-
-    for tool_call in message.tool_calls:
-        if tool_call.type != "function":
-            continue
-        result_message = call_function(tool_call, verbose)
-        if not result_message.get("content"):
-            raise RuntimeError(f"Empty function response for {tool_call.function.name}")
         if verbose:
-            print(f"-> {result_message['content']}")
+            print("Prompt tokens:", response.usage.prompt_tokens)
+            print("Response tokens:", response.usage.completion_tokens)
+
+        message = response.choices[0].message
+        messages.append(message)
+        if not message.tool_calls:
+            print("Final response:")
+            print(message.content)
+            return
+
+        for tool_call in message.tool_calls:
+            if tool_call.type != "function":
+                raise RuntimeError(f"Unsupported tool call type: {tool_call.type}")
+            result_message = call_function(tool_call, verbose)
+            if not result_message.get("content"):
+                raise RuntimeError(f"Empty function response for {tool_call.function.name}")
+            messages.append(result_message)
+            if verbose:
+                print(f"-> {result_message['content']}")
+
+    print(f"No final response after {MAX_ITERATIONS} model iterations.", file=sys.stderr)
+    raise SystemExit(1)
 
 
 if __name__ == "__main__":
